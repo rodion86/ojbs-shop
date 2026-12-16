@@ -1,0 +1,32 @@
+name: set-avatar
+
+# Ставит аватарку бота из assets/avatar.png (квадрат, до 5 МБ).
+# Запуск вручную: Actions -> set-avatar -> Run workflow.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  avatar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check file
+        run: |
+          if [ ! -f assets/avatar.png ]; then
+            echo "::error::нет файла assets/avatar.png — положи картинку в репозиторий"
+            exit 1
+          fi
+          ls -lh assets/avatar.png
+
+      - name: setMyProfilePhoto
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          curl -sS --max-time 60 \
+            -F 'photo={"type":"static","photo":"attach://avatar"}' \
+            -F "avatar=@assets/avatar.png" \
+            "https://api.telegram.org/bot${BOT_TOKEN}/setMyProfilePhoto" \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print('ok:', d.get('ok')); print('desc:', d.get('description'))"

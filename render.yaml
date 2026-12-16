@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: ojbs-shop-bot
+    runtime: docker
+    plan: starter          # free-план засыпает через 15 минут и стирает ФС
+    autoDeploy: true
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: SHOP_NAME
+        value: OJBS MARKET
+      - key: SUPPORT_CONTACT
+        sync: false
+      - key: DB_PATH
+        value: /var/data/shop.db
+      - key: LOG_LEVEL
+        value: INFO
+    disk:
+      name: ojbs-data
+      mountPath: /var/data
+      sizeGB: 1

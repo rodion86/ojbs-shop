@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OJBS MARKET — аккаунты и лицензии за звёзды</title>
+  <meta name="description" content="PUBG Mobile, Minecraft лицензии, FunTime, ReallyWorld, Fortnite. Моментальная выдача, оплата звёздами Telegram." />
+  <meta property="og:title" content="OJBS MARKET" />
+  <meta property="og:description" content="Аккаунты и лицензии. Выдача сразу после оплаты звёздами." />
+  <meta name="theme-color" content="#0b0d12" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⭐</text></svg>" />
+</head>
+<body>
+  <div class="glow glow-a"></div>
+  <div class="glow glow-b"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#top">
+      <span class="brand-mark">OJ</span>
+      <span class="brand-text">
+        <strong>OJBS</strong>
+        <small>MARKET</small>
+      </span>
+    </a>
+    <nav class="topnav">
+      <a href="#catalog">Каталог</a>
+      <a href="#how">Как купить</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="cta cta-small" id="topCta" href="#" target="_blank" rel="noopener">Открыть бота</a>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-badge">💎 Оплата звёздами Telegram</div>
+      <h1>Аккаунты и лицензии<br /><span class="grad">без ожидания</span></h1>
+      <p class="hero-sub">
+        PUBG Mobile, Minecraft (лицензия и сервера), Fortnite. Выбираешь в боте —
+        платишь звёздами — товар приходит тем же сообщением.
+      </p>
+      <div class="hero-actions">
+        <a class="cta" id="heroCta" href="#" target="_blank" rel="noopener">🛒 Купить в Telegram</a>
+        <a class="ghost" href="#catalog">Смотреть каталог</a>
+      </div>
+      <ul class="hero-stats">
+        <li><strong id="statCount">—</strong><span>позиций</span></li>
+        <li><strong>24/7</strong><span>на связи</span></li>
+        <li><strong>~30 сек</strong><span>выдача</span></li>
+      </ul>
+    </section>
+
+    <section id="catalog" class="catalog">
+      <div class="section-head">
+        <h2>Каталог</h2>
+        <div class="search-wrap">
+          <input id="search" type="search" placeholder="Поиск по товарам…" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="chips" id="chips"></div>
+      <div class="grid" id="grid">
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+      </div>
+      <p class="empty" id="empty" hidden>Ничего не нашлось. Попробуй другой запрос.</p>
+    </section>
+
+    <section id="how" class="how">
+      <h2>Как это работает</h2>
+      <div class="steps">
+        <article>
+          <span class="step-num">01</span>
+          <h3>Открываешь бота</h3>
+          <p>Жмёшь кнопку, попадаешь в меню с разделами и ценами в звёздах.</p>
+        </article>
+        <article>
+          <span class="step-num">02</span>
+          <h3>Платишь звёздами</h3>
+          <p>Счёт выставляется прямо в чате. Telegram Stars, без карт и переводов.</p>
+        </article>
+        <article>
+          <span class="step-num">03</span>
+          <h3>Забираешь товар</h3>
+          <p>Логин, пароль или промокод приходят сразу после подтверждения оплаты.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="faq" class="faq">
+      <h2>Частые вопросы</h2>
+      <details>
+        <summary>Что если товар не пришёл?</summary>
+        <p>Пиши в поддержку с номером заказа — он есть в истории покупок. Разбираем быстро.</p>
+      </details>
+      <details>
+        <summary>Можно поменять почту на аккаунте?</summary>
+        <p>Да, если в описании товара это указано. Для лицензий Minecraft смена почты поддерживается.</p>
+      </details>
+      <details>
+        <summary>Почему только звёзды?</summary>
+        <p>Так платёж проходит внутри Telegram: без реквизитов, без внешних платёжек, возврат тоже через звёзды.</p>
+      </details>
+      <details>
+        <summary>Сколько ждать выдачу?</summary>
+        <p>Мгновенно для позиций с готовым текстом выдачи. Если позиция под заказ — до 15 минут.</p>
+      </details>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div>
+      <strong>OJBS MARKET</strong>
+      <p>Аккаунты, лицензии, донат. Витрина обновляется из бота.</p>
+    </div>
+    <div class="footer-links">
+      <a id="footBot" href="#" target="_blank" rel="noopener">Telegram-бот</a>
+      <a href="#catalog">Каталог</a>
+      <a href="#faq">FAQ</a>
+    </div>
+    <small id="updated" class="updated"></small>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

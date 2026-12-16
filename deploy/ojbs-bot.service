@@ -1,0 +1,21 @@
+[Unit]
+Description=OJBS Telegram shop bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bench
+Group=bench
+WorkingDirectory=/opt/ojbs-bot
+EnvironmentFile=/opt/ojbs-bot/.env
+ExecStart=/opt/ojbs-bot/.venv/bin/python /opt/ojbs-bot/run.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+# жёсткий лимит памяти — ботне нужен больше
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

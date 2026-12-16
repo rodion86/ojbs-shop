@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile all sources
+        run: python -m compileall -q bot run.py
+
+      - name: Import smoke test
+        env:
+          BOT_TOKEN: "123456:TEST"
+          ADMIN_IDS: "1"
+        run: |
+          python -c "import bot.main, bot.handlers.user, bot.handlers.admin, bot.handlers.payments; print('imports ok')"
+
+      - name: Validate JSON catalog
+        run: python -c "import json;json.load(open('docs/products.json',encoding='utf-8'));print('json ok')"
+
+      - name: Shop tests (no network)
+        env:
+          BOT_TOKEN: "1:x"
+          ADMIN_USERNAMES: "russia_cruck"
+        run: |
+          python tests/smoke.py
+          python tests/support.py
+          python tests/registration.py
+          python tests/seller.py
+          python tests/online.py
+          python tests/migration.py

@@ -1,0 +1,61 @@
+{
+  "updated_at": "2026-12-12T16:28:38+00:00",
+  "shop": "OJBS MARKET",
+  "products": [
+    {
+      "id": 1,
+      "category_slug": "pubg",
+      "title": "PUBG Mobile • аккаунт с Conqueror",
+      "description": "Сезонный Conqueror, скины на M416 и AKM, привязка чистая.",
+      "price_stars": 450,
+      "stock": 3,
+      "active": 1,
+      "category_title": "PUBG Mobile",
+      "emoji": "🎯"
+    },
+    {
+      "id": 2,
+      "category_slug": "mc-license",
+      "title": "Minecraft Java • лицензия",
+      "description": "Полный доступ, смена почты и ника поддерживается.",
+      "price_stars": 250,
+      "stock": 5,
+      "active": 1,
+      "category_title": "Minecraft Лицензия",
+      "emoji": "🟩"
+    },
+    {
+      "id": 3,
+      "category_slug": "mc-funtime",
+      "title": "FunTime • донат-кейс",
+      "description": "Набор на сервере FunTime, выдача через администратора сервера.",
+      "price_stars": 180,
+      "stock": -1,
+      "active": 1,
+      "category_title": "Minecraft FunTime",
+      "emoji": "🟨"
+    },
+    {
+      "id": 4,
+      "category_slug": "mc-reallyworld",
+      "title": "ReallyWorld • привилегия",
+      "description": "Привилегия на ReallyWorld, срок 30 дней.",
+      "price_stars": 220,
+      "stock": -1,
+      "active": 1,
+      "category_title": "Minecraft ReallyWorld",
+      "emoji": "🟦"
+    },
+    {
+      "id": 5,
+      "category_slug": "fortnite",
+      "title": "Fortnite • аккаунт с OG-скинами",
+      "description": "Редкие скины, полный доступ к почте, регион EU.",
+      "price_stars": 890,
+      "stock": 2,
+      "active": 1,
+      "category_title": "Fortnite",
+      "emoji": "🛸"
+    }
+  ]
+}

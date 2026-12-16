@@ -1,0 +1,84 @@
+name: run-bot
+
+# Бот живёт в GitHub Actions. Публичный репозиторий = бесплатные минуты без лимита,
+# поэтому код здесь, а база магазина (shop.db) — в отдельном приватном репозитории
+# rodion86/ojbs-shop-data, куда раннер ходит по deploy-ключу DATA_SSH_KEY.
+#
+# Крон каждые 2 часа, ран длится 5ч45м: в очереди всегда висит один следующий запуск,
+# бот не простаивает между прогонами.
+# Секреты: BOT_TOKEN, ADMIN_USERNAMES, DATA_SSH_KEY.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */2 * * *"
+
+concurrency:
+  group: ojbs-bot
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Приватная база: товары, заказы, пользователи. Ключ — deploy key с правом записи.
+      - name: Checkout shop database
+        uses: actions/checkout@v4
+        with:
+          repository: rodion86/ojbs-shop-data
+          path: data
+          ssh-key: ${{ secrets.DATA_SSH_KEY }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Prepare git identity for data repo
+        run: |
+          git -C data config user.name "ojbs-bot"
+          git -C data config user.email "bot@users.noreply.github.com"
+          git -C data remote set-url origin git@github.com:rodion86/ojbs-shop-data.git || true
+          ls -la data/shop.db
+
+      - name: Run bot
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          ADMIN_USERNAMES: ${{ secrets.ADMIN_USERNAMES }}
+          ADMIN_IDS: ${{ vars.ADMIN_IDS }}
+          SHOP_NAME: ${{ vars.SHOP_NAME || 'OJBS MARKET' }}
+          SUPPORT_CONTACT: ${{ vars.SUPPORT_CONTACT || '@your_support' }}
+          LOG_LEVEL: INFO
+          DB_PATH: data/shop.db
+          DB_GIT_DIR: data
+          RUN_FOR_SECONDS: "20700"
+          DB_SYNC: "1"
+          DB_SYNC_SECONDS: "600"
+          GIT_BRANCH: main
+        run: python run.py
+
+      # Финальный снимок базы, если бот не успел закоммитить сам.
+      - name: Persist shop database
+        if: always()
+        run: |
+          if [ ! -f data/shop.db ]; then echo "нет data/shop.db"; exit 0; fi
+          cd data
+          git config user.name "ojbs-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git remote set-url origin git@github.com:rodion86/ojbs-shop-data.git || true
+          git add -f shop.db shop.db-wal shop.db-shm 2>/dev/null || git add -f shop.db
+          if git diff --staged --quiet; then echo "изменений нет"; exit 0; fi
+          git commit -m "data: shop db $(date -u +%Y-%m-%dT%H:%M:%SZ) [skip ci]"
+          git pull --rebase --autostash -X ours origin main || true
+          git push origin HEAD:main || echo "push не прошёл"

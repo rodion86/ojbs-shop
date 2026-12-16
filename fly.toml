@@ -1,0 +1,27 @@
+app = "ojbs-shop-bot"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DB_PATH = "/data/shop.db"
+  LOG_LEVEL = "INFO"
+
+[[mounts]]
+  source = "ojbs_data"
+  destination = "/data"
+
+[processes]
+  bot = "python run.py"
+
+[http_service]
+  internal_port = 8080
+  force_https = false
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

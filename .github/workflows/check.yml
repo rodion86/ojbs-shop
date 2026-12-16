@@ -1,0 +1,53 @@
+name: check
+
+# Быстрая диагностика из США: жив ли токен, видит ли раннер Telegram.
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: getMe
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          set -e
+          echo "--- api.telegram.org reachable? ---"
+          curl -sS --max-time 20 -o /tmp/me.json -w "http_code=%{http_code}\n" \
+            "https://api.telegram.org/bot${BOT_TOKEN}/getMe"
+          echo "--- getMe ---"
+          python3 - <<'PY'
+          import json
+          d = json.load(open("/tmp/me.json"))
+          print("ok:", d.get("ok"))
+          r = d.get("result") or {}
+          print("id:", r.get("id"))
+          print("username:", r.get("username"))
+          print("name:", r.get("first_name"))
+          print("can_join_groups:", r.get("can_join_groups"))
+          print("error:", d.get("description"))
+          PY
+
+      - name: long-polling state
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          curl -sS --max-time 20 "https://api.telegram.org/bot${BOT_TOKEN}/getWebhookInfo" \
+            | python3 -c "import json,sys; d=json.load(sys.stdin).get('result',{}); print('webhook_url:', repr(d.get('url'))); print('pending_updates:', d.get('pending_update_count')); print('last_error:', d.get('last_error_message'))" || true
+
+      - name: can the bot set its own avatar?
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          echo '{"ok":false,"description":"probe"}' >/dev/null
+          curl -sS --max-time 20 "https://api.telegram.org/bot${BOT_TOKEN}/setMyProfilePhoto" \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print('method_exists:', d.get('error_code') != 404); print('desc:', d.get('description'))" || true
+
+      - name: stars / payments info
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          curl -sS --max-time 20 "https://api.telegram.org/bot${BOT_TOKEN}/getMyStarBalance" \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print('stars:', d.get('ok'), (d.get('result') or {}).get('amount'), d.get('description'))" || true
