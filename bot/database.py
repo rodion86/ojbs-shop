@@ -101,6 +101,30 @@ CREATE TABLE IF NOT EXISTS ticket_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tm_ticket ON ticket_messages(ticket_id, id);
+
+-- Ежедневный барабан: приз = товар из магазина + шанс в процентах.
+-- Один товар может стоять в барабане только одним призом.
+CREATE TABLE IF NOT EXISTS wheel_prizes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    chance     REAL NOT NULL DEFAULT 10,
+    active     INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_wheel_prizes_product ON wheel_prizes(product_id);
+
+CREATE TABLE IF NOT EXISTS wheel_spins (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    prize_id   INTEGER,
+    product_id INTEGER NOT NULL,
+    title      TEXT NOT NULL,
+    chance     REAL NOT NULL DEFAULT 0,
+    spun_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_wheel_spins_user ON wheel_spins(user_id, id DESC);
 """
 
 SEED: tuple[tuple[str, str, str, int], ...] = (
@@ -456,6 +480,8 @@ class Repo:
 
     async def delete_product(self, product_id: int) -> None:
         await self.db.execute("DELETE FROM products WHERE id = ?", (product_id,))
+        # Приз барабана без товара не нужен — чистим за ним.
+        await self.db.execute("DELETE FROM wheel_prizes WHERE product_id = ?", (product_id,))
         await self.db.commit()
 
     async def take_one(self, product_id: int) -> bool:
@@ -862,6 +888,121 @@ class Repo:
         )
         row = await cur.fetchone()
         return int(row[0]) if row else 0
+
+    # ---------------- барабан ----------------
+    _WHEEL_SELECT = (
+        "SELECT w.id, w.product_id, w.chance, w.active, w.created_at, "
+        "p.title, p.price_stars, p.stock, p.active AS product_active, p.review, "
+        "c.emoji "
+        "FROM wheel_prizes w "
+        "JOIN products p ON p.id = w.product_id "
+        "JOIN categories c ON c.slug = p.category_slug "
+    )
+
+    async def wheel_prizes(self) -> list[dict[str, object]]:
+        cur = await self.db.execute(self._WHEEL_SELECT + "ORDER BY w.id")
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def wheel_prize(self, prize_id: int) -> dict[str, object] | None:
+        cur = await self.db.execute(
+            self._WHEEL_SELECT + "WHERE w.id = ?", (prize_id,)
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def wheel_prize_for_product(self, product_id: int) -> dict[str, object] | None:
+        cur = await self.db.execute(
+            self._WHEEL_SELECT + "WHERE w.product_id = ?", (product_id,)
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def add_wheel_prize(self, product_id: int, chance: float) -> int:
+        """Один приз на товар: повторная привязка просто обновляет процент."""
+        cur = await self.db.execute(
+            "SELECT id FROM wheel_prizes WHERE product_id = ?", (product_id,)
+        )
+        row = await cur.fetchone()
+        if row:
+            prize_id = int(row["id"])
+            await self.db.execute(
+                "UPDATE wheel_prizes SET chance = ?, active = 1 WHERE id = ?",
+                (chance, prize_id),
+            )
+            await self.db.commit()
+            return prize_id
+        cur = await self.db.execute(
+            "INSERT INTO wheel_prizes (product_id, chance) VALUES (?, ?)",
+            (product_id, chance),
+        )
+        await self.db.commit()
+        return int(cur.lastrowid)
+
+    async def set_wheel_chance(self, prize_id: int, chance: float) -> None:
+        await self.db.execute(
+            "UPDATE wheel_prizes SET chance = ? WHERE id = ?", (chance, prize_id)
+        )
+        await self.db.commit()
+
+    async def toggle_wheel_prize(self, prize_id: int) -> int:
+        await self.db.execute(
+            "UPDATE wheel_prizes SET active = 1 - active WHERE id = ?", (prize_id,)
+        )
+        await self.db.commit()
+        cur = await self.db.execute(
+            "SELECT active FROM wheel_prizes WHERE id = ?", (prize_id,)
+        )
+        row = await cur.fetchone()
+        return int(row["active"]) if row else 0
+
+    async def delete_wheel_prize(self, prize_id: int) -> None:
+        await self.db.execute("DELETE FROM wheel_prizes WHERE id = ?", (prize_id,))
+        await self.db.commit()
+
+    async def last_wheel_spin(self, user_id: int) -> str | None:
+        cur = await self.db.execute(
+            "SELECT spun_at FROM wheel_spins WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (user_id,),
+        )
+        row = await cur.fetchone()
+        return str(row["spun_at"]) if row and row["spun_at"] else None
+
+    async def log_wheel_spin(
+        self,
+        user_id: int,
+        prize_id: int | None,
+        product_id: int,
+        title: str,
+        chance: float,
+    ) -> int:
+        cur = await self.db.execute(
+            "INSERT INTO wheel_spins (user_id, prize_id, product_id, title, chance) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, prize_id, product_id, title, chance),
+        )
+        await self.db.commit()
+        return int(cur.lastrowid)
+
+    async def log_wheel_order(
+        self, user_id: int, username: str | None, product: Product, payload: str
+    ) -> int:
+        """Приз из барабана попадает в историю как оплаченный заказ на 0 ⭐."""
+        cur = await self.db.execute(
+            "INSERT INTO orders "
+            "(user_id, username, product_id, title, amount, payload, status, charge_id, paid_at) "
+            "VALUES (?, ?, ?, ?, 0, ?, 'paid', 'wheel', datetime('now'))",
+            (user_id, username, product.id, product.title, payload),
+        )
+        await self.db.commit()
+        return int(cur.lastrowid)
+
+    async def wheel_wins(self, limit: int = 10) -> list[dict[str, object]]:
+        cur = await self.db.execute(
+            "SELECT s.*, u.username, u.first_name FROM wheel_spins s "
+            "LEFT JOIN users u ON u.id = s.user_id ORDER BY s.id DESC LIMIT ?",
+            (limit,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
 
 
 def utc_now() -> str:

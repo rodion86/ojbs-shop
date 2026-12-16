@@ -6,6 +6,7 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
+from bot import wheel
 from bot.database import Category, Product
 
 PAGE_SIZE = 8
@@ -47,6 +48,7 @@ def main_menu(
     if pair:
         rows.append(pair)
 
+    rows.append([Btn(text="🎁 Бонус-барабан", callback_data="wheel")])
     rows.append(
         [
             Btn(text="👤 Профиль", callback_data="prof"),
@@ -151,7 +153,7 @@ def admin_menu() -> Kb:
             [Btn(text="🎫 Обращения", callback_data="st"), Btn(text="👮 Роли", callback_data="adm:roles")],
             [Btn(text="🧾 На проверке", callback_data="adm:review")],
             [Btn(text="📱 Регистрации", callback_data="adm:regs"), Btn(text="🟢 Онлайн", callback_data="adm:online")],
-            [Btn(text="🗂 Разделы", callback_data="adm:cats")],
+            [Btn(text="🎁 Барабан", callback_data="adm:wheel"), Btn(text="🗂 Разделы", callback_data="adm:cats")],
             [Btn(text="🏠 Выйти в магазин", callback_data="menu")],
         ]
     )
@@ -519,5 +521,95 @@ def review_notice(pid: int) -> Kb:
             [Btn(text="✅ Одобрить", callback_data=f"adm:rev_ok:{pid}")],
             [Btn(text="❌ Отклонить", callback_data=f"adm:rev_no:{pid}")],
             [Btn(text="🔍 Открыть проверку", callback_data=f"adm:rev:{pid}")],
+        ]
+    )
+
+
+# ---------------- барабан ----------------
+def wheel_kb(can_spin: bool, left_text: str = "") -> Kb:
+    rows: list[list[Btn]] = []
+    if can_spin:
+        rows.append([Btn(text="🎰 Крутить барабан", callback_data="wheel:spin")])
+    else:
+        label = f"⏳ Через {left_text}" if left_text else "⏳ Следующий прокрут позже"
+        rows.append([Btn(text=label, callback_data="wheel:spin")])
+    rows.append(
+        [
+            Btn(text="🔄 Обновить", callback_data="wheel"),
+            Btn(text="🏠 В меню", callback_data="menu"),
+        ]
+    )
+    return _grid(rows)
+
+
+def wheel_result_kb() -> Kb:
+    return _grid(
+        [
+            [
+                Btn(text="🎁 Барабан", callback_data="wheel"),
+                Btn(text="🏠 В меню", callback_data="menu"),
+            ]
+        ]
+    )
+
+
+def admin_wheel_kb(prizes: list[dict[str, object]]) -> Kb:
+    rows: list[list[Btn]] = []
+    for p in prizes:
+        emoji = str(p.get("emoji") or "🎁")
+        mark = "🟢" if int(p["active"]) else "⚫️"
+        title = str(p["title"])
+        if len(title) > 22:
+            title = title[:21] + "…"
+        pct = wheel.format_percent(float(p["chance"]))
+        rows.append(
+            [
+                Btn(
+                    text=f"{mark} #{p['id']} {emoji} {title} · {pct}",
+                    callback_data=f"adm:wp:{p['id']}",
+                )
+            ]
+        )
+    rows.append([Btn(text="➕ Добавить приз", callback_data="adm:wadd")])
+    rows.append([Btn(text="◀️ Назад", callback_data="adm")])
+    return _grid(rows)
+
+
+def admin_wheel_pick(products: list[Product], existing: set[int]) -> Kb:
+    rows: list[list[Btn]] = []
+    for p in products:
+        mark = "♻️" if p.id in existing else "➕"
+        stock = "♾" if p.unlimited else f"{p.stock} шт."
+        title = p.title if len(p.title) <= 30 else p.title[:29] + "…"
+        rows.append(
+            [
+                Btn(
+                    text=f"{mark} #{p.id} {title} · {stock}",
+                    callback_data=f"adm:wpick:{p.id}",
+                )
+            ]
+        )
+    rows.append([Btn(text="❌ Отменить", callback_data="adm:wheel")])
+    return _grid(rows)
+
+
+def admin_wheel_card(prize: dict[str, object]) -> Kb:
+    pid = int(prize["id"])
+    toggle = "🙈 Выключить" if int(prize["active"]) else "👁 Включить"
+    return _grid(
+        [
+            [Btn(text="✏️ Изменить процент", callback_data=f"adm:wch:{pid}")],
+            [Btn(text=toggle, callback_data=f"adm:wtog:{pid}")],
+            [Btn(text="🗑 Удалить", callback_data=f"adm:wdel:{pid}")],
+            [Btn(text="◀️ К барабану", callback_data="adm:wheel")],
+        ]
+    )
+
+
+def wheel_delete_confirm(prize_id: int) -> Kb:
+    return _grid(
+        [
+            [Btn(text="🗑 Да, убрать приз", callback_data=f"adm:wdel_yes:{prize_id}")],
+            [Btn(text="◀️ Отмена", callback_data=f"adm:wp:{prize_id}")],
         ]
     )

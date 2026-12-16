@@ -45,3 +45,4 @@ jobs:
           python tests/seller.py
           python tests/online.py
           python tests/migration.py
+          python tests/wheel.py

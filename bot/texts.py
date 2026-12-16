@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot import wheel
 from bot.config import Config
 from bot.database import Product
 
@@ -123,7 +124,8 @@ def history(rows: list[dict[str, object]]) -> str:
             title = title[:39] + "…"
         when = str(r.get("created_at") or "")[:16]
         tail = f" · <i>{when}</i>" if when else ""
-        chunks.append(f"{mark} <code>#{r['id']}</code> {title} — <b>{r['amount']} ⭐</b>{tail}")
+        price = "бонус 🎁" if int(r["amount"]) == 0 else f"{r['amount']} ⭐"
+        chunks.append(f"{mark} <code>#{r['id']}</code> {title} — <b>{price}</b>{tail}")
     return "\n".join(chunks)
 
 
@@ -667,6 +669,186 @@ def roles_list(items: list[dict[str, object]]) -> str:
         "Продавец — только свои товары, новые уходят на проверку админу.</i>"
     )
     return "\n".join(chunks)
+
+
+# ---------------- барабан ----------------
+WHEEL_TIER_LABELS = {
+    "common": "🎁 обычный",
+    "uncommon": "🎉 нечастый",
+    "rare": "⭐ редкий",
+    "epic": "🔥 эпический",
+    "jackpot": "💎 джекпот",
+}
+
+
+def wheel_home(prizes: list[dict[str, object]], left_seconds: int) -> str:
+    chunks = [
+        "🎁 <b>Ежедневный барабан</b>",
+        RULE,
+        "Один бесплатный прокрут каждые <b>24 часа</b>.",
+    ]
+    if not prizes:
+        chunks.append("")
+        chunks.append("Барабан пока пустой — админ ещё не выставил призы.")
+        return "\n".join(chunks)
+    chunks.append("")
+    chunks.append("🎯 <b>Призы и шансы:</b>")
+    for p in prizes:
+        emoji = str(p.get("emoji") or "🎁")
+        share = float(p.get("share") or 0)
+        tier = wheel.TIERS[wheel.tier_of(share)]["title"]
+        chunks.append(
+            f"{emoji} <b>{p['title']}</b> — <b>{wheel.format_percent(share)}</b> · {tier}"
+        )
+    chunks.append("")
+    chunks.append("<i>Чем меньше шанс — тем красивее анимация выигрыша.</i>")
+    chunks.append(RULE)
+    if left_seconds > 0:
+        chunks.append(
+            f"⏳ Следующий прокрут через <b>{wheel.format_left(left_seconds)}</b>"
+        )
+    else:
+        chunks.append("✅ Прокрут готов — жми кнопку ниже!")
+    return "\n".join(chunks)
+
+
+def wheel_result(product: Product, order_id: int, tier: str, chance: float) -> str:
+    badge = str(wheel.TIERS[tier]["badge"])
+    return (
+        f"{badge}\n"
+        f"{RULE}\n"
+        f"🏆 Приз: <b>{product.title}</b>\n"
+        f"🎯 Шанс: <b>{wheel.format_percent(chance)}</b> · "
+        f"{WHEEL_TIER_LABELS.get(tier, tier)}\n"
+        f"🧾 Заказ <code>#{order_id}</code>\n"
+        f"{RULE}\n"
+        "Выдача придёт следующим сообщением."
+    )
+
+
+def wheel_delivery(product: Product, order_id: int, cfg: Config) -> str:
+    body = product.delivery.strip() or "Администратор свяжется с тобой в течение 15 минут."
+    return (
+        "🎁 <b>Приз из барабана</b>\n"
+        f"{LINE}\n"
+        f"🧾 Заказ <code>#{order_id}</code>\n"
+        f"📦 Приз: <b>{product.title}</b>\n\n"
+        f"{body}\n"
+        f"{LINE}\n"
+        f"🛟 Вопрос по призу — {cfg.support}"
+    )
+
+
+def wheel_admin(prizes: list[dict[str, object]]) -> str:
+    head = ["🎁 <b>Барабан · настройка</b>", RULE]
+    if not prizes:
+        head.append(
+            "Призов нет. Жми «Добавить приз» — выбери товар и задай процент."
+        )
+        return "\n".join(head)
+    active = [p for p in prizes if int(p["active"])]
+    total = sum(float(p["chance"]) for p in active)
+    head.append(
+        f"Активных призов: <b>{len(active)}</b> · "
+        f"сумма шансов: <b>{wheel.format_percent(total)}</b>"
+    )
+    if active and abs(total - 100.0) > 0.01:
+        head.append("<i>Сумма не 100% — шансы нормализуются автоматически.</i>")
+    head.append("")
+    for p in prizes:
+        emoji = str(p.get("emoji") or "🎁")
+        mark = "🟢" if int(p["active"]) else "⚫️"
+        stock = int(p["stock"])
+        if stock < 0:
+            stock_txt = "♾"
+        elif stock == 0:
+            stock_txt = "нет в наличии"
+        else:
+            stock_txt = f"{stock} шт."
+        pct = wheel.format_percent(float(p["chance"]))
+        eff = ""
+        if int(p["active"]) and total > 0:
+            eff = f" → {wheel.format_percent(float(p['chance']) / total * 100)}"
+        warn = ""
+        if stock == 0:
+            warn += " · ⚠️ нет в наличии"
+        if not int(p.get("product_active", 1)):
+            warn += " · 🙈 товар скрыт"
+        head.append(
+            f"{mark} <code>#{p['id']}</code> {emoji} <b>{p['title']}</b>\n"
+            f"    шанс <b>{pct}</b>{eff} · наличие {stock_txt} · "
+            f"товар <code>#{p['product_id']}</code>{warn}"
+        )
+    head.append("")
+    head.append("<i>Чем меньше процент — тем эффектнее анимация при выигрыше.</i>")
+    return "\n".join(head)
+
+
+def wheel_admin_card(prize: dict[str, object], total: float) -> str:
+    emoji = str(prize.get("emoji") or "🎁")
+    active = int(prize["active"])
+    chance = float(prize["chance"])
+    share = wheel.effective_chance(chance, total) if active else 0.0
+    tier = wheel.tier_of(share)
+    tier_cfg = wheel.TIERS[tier]
+    stock = int(prize["stock"])
+    stock_txt = "♾ без ограничений" if stock < 0 else f"{stock} шт."
+    status = "🟢 включён" if active else "⚫️ выключен"
+    lines = [
+        f"🎁 <b>Приз #{prize['id']}</b>",
+        RULE,
+        f"{emoji} Товар: <b>{prize['title']}</b> · <code>#{prize['product_id']}</code>",
+        f"Статус: {status}",
+        f"Шанс: <b>{wheel.format_percent(chance)}</b>",
+        f"Реальный шанс: <b>{wheel.format_percent(share)}</b>" if active else "Реальный шанс: —",
+        f"Анимация: {tier_cfg['title']} ({tier_cfg['frames']} кадров)",
+        f"Наличие товара: <b>{stock_txt}</b>",
+        f"{RULE}",
+    ]
+    if not int(prize.get("product_active", 1)):
+        lines.append("🙈 Товар скрыт из магазина — как приз всё равно работает.")
+    if stock == 0:
+        lines.append("⚠️ Товар закончился — приз не выпадет, пока не появится наличие.")
+    return "\n".join(lines)
+
+
+WHEEL_PICK_PRODUCT = (
+    "➕ <b>Приз в барабан · выбор товара</b>\n"
+    f"{RULE}\n"
+    "Выбери товар из магазина. Потом задашь процент выпадения.\n"
+    "<i>♻️ — товар уже в барабане, процент заменится.</i>"
+)
+
+WHEEL_EMPTY_PRIZES = (
+    "🎁 <b>Ежедневный барабан</b>\n"
+    f"{RULE}\n"
+    "Барабан пока пустой — админ ещё не выставил призы."
+)
+
+WHEEL_BAD_CHANCE = (
+    "❌ Нужно число от <b>0.01</b> до <b>100</b>.\n"
+    "Можно с точкой или запятой: <code>2.5</code> или <code>2,5</code>."
+)
+
+
+def wheel_ask_chance(title: str, current: float | None = None) -> str:
+    cur = (
+        f"\nСейчас: <b>{wheel.format_percent(current)}</b>"
+        if current is not None
+        else ""
+    )
+    return (
+        "🎯 <b>Процент выпадения</b>\n"
+        f"{RULE}\n"
+        f"Товар: <b>{title}</b>{cur}\n\n"
+        "Пришли число от <b>0.01</b> до <b>100</b>.\n\n"
+        "<b>Анимация зависит от шанса:</b>\n"
+        "• 50%+ — обычная\n"
+        "• 25–50% — с искрами\n"
+        "• 10–25% — редкая\n"
+        "• 3–10% — эпическая\n"
+        "• меньше 3% — 💎 джекпот"
+    )
 
 
 def new_ticket_notice(
