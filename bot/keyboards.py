@@ -6,7 +6,7 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
-from bot import wheel
+from bot import currency, wheel
 from bot.database import Category, Product
 
 PAGE_SIZE = 8
@@ -48,7 +48,12 @@ def main_menu(
     if pair:
         rows.append(pair)
 
-    rows.append([Btn(text="🎁 Бонус-барабан", callback_data="wheel")])
+    rows.append(
+        [
+            Btn(text="🎁 Бонус-барабан", callback_data="wheel"),
+            Btn(text="🪙 Токены", callback_data="wal"),
+        ]
+    )
     rows.append(
         [
             Btn(text="👤 Профиль", callback_data="prof"),
@@ -120,6 +125,14 @@ def product_card(p: Product) -> Kb:
     rows: list[list[Btn]] = []
     if p.in_stock:
         rows.append([Btn(text=f"💎 Купить · {p.price_stars} ⭐", callback_data=f"b:{p.id}")])
+        rows.append(
+            [
+                Btn(
+                    text=f"🪙 Купить · {currency.format_tokens(p.token_price)}",
+                    callback_data=f"tb:{p.id}",
+                )
+            ]
+        )
     else:
         rows.append([Btn(text="🔴 Нет в наличии", callback_data="noop")])
     rows.append(
@@ -153,7 +166,8 @@ def admin_menu() -> Kb:
             [Btn(text="🎫 Обращения", callback_data="st"), Btn(text="👮 Роли", callback_data="adm:roles")],
             [Btn(text="🧾 На проверке", callback_data="adm:review")],
             [Btn(text="📱 Регистрации", callback_data="adm:regs"), Btn(text="🟢 Онлайн", callback_data="adm:online")],
-            [Btn(text="🎁 Барабан", callback_data="adm:wheel"), Btn(text="🗂 Разделы", callback_data="adm:cats")],
+            [Btn(text="🎁 Барабан", callback_data="adm:wheel"), Btn(text="🪙 Токены", callback_data="adm:tokens")],
+            [Btn(text="🗂 Разделы", callback_data="adm:cats")],
             [Btn(text="🏠 Выйти в магазин", callback_data="menu")],
         ]
     )
@@ -207,6 +221,7 @@ def admin_buyer_card(user_id: int, username: str | None) -> Kb:
         [
             chat_kb(user_id, username),
             [Btn(text="✉️ Написать от бота", callback_data=f"adm:dm:{user_id}")],
+            [Btn(text="🪙 Изменить баланс", callback_data=f"adm:tok:{user_id}")],
             [Btn(text="◀️ К покупателям", callback_data="adm:buyers")],
         ]
     )
@@ -260,6 +275,7 @@ def admin_product_card(p: Product) -> Kb:
                 Btn(text="💎 Цена", callback_data=f"adm:price:{p.id}"),
                 Btn(text="📦 Наличие", callback_data=f"adm:stock:{p.id}"),
             ],
+            [Btn(text="🪙 Цена в токенах", callback_data=f"adm:tprice:{p.id}")],
             [Btn(text="🎁 Текст выдачи", callback_data=f"adm:deliv:{p.id}")],
             [Btn(text=photo, callback_data=f"adm:photo:{p.id}")],
             [Btn(text=toggle, callback_data=f"adm:toggle:{p.id}")],
@@ -611,5 +627,57 @@ def wheel_delete_confirm(prize_id: int) -> Kb:
         [
             [Btn(text="🗑 Да, убрать приз", callback_data=f"adm:wdel_yes:{prize_id}")],
             [Btn(text="◀️ Отмена", callback_data=f"adm:wp:{prize_id}")],
+        ]
+    )
+
+
+# ---------------- токены ----------------
+def wallet_kb(balance: int = 0) -> Kb:
+    rows: list[list[Btn]] = []
+    pair: list[Btn] = []
+    for stars in currency.PACKS:
+        tokens = currency.tokens_for_stars(stars)
+        pair.append(
+            Btn(
+                text=f"{stars} ⭐ → {currency.format_tokens(tokens)}",
+                callback_data=f"wal:buy:{stars}",
+            )
+        )
+        if len(pair) == 2:
+            rows.append(pair)
+            pair = []
+    if pair:
+        rows.append(pair)
+    rows.append([Btn(text="✏️ Своя сумма в звёздах", callback_data="wal:custom")])
+    rows.append(
+        [
+            Btn(text="🔄 Обновить", callback_data="wal"),
+            Btn(text="🏠 В меню", callback_data="menu"),
+        ]
+    )
+    return _grid(rows)
+
+
+def wallet_custom_kb() -> Kb:
+    return _grid(
+        [
+            [Btn(text="◀️ К токенам", callback_data="wal")],
+        ]
+    )
+
+
+def admin_tokens_kb(holders: list[tuple[int, str]]) -> Kb:
+    rows = [
+        [Btn(text=label, callback_data=f"adm:buyer:{uid}")]
+        for uid, label in holders
+    ]
+    rows.append([Btn(text="◀️ Назад", callback_data="adm")])
+    return _grid(rows)
+
+
+def admin_grant_cancel(uid: int) -> Kb:
+    return _grid(
+        [
+            [Btn(text="◀️ Отмена", callback_data=f"adm:buyer:{uid}")],
         ]
     )

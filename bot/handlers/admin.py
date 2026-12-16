@@ -14,7 +14,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from bot import roles, texts
+from bot import currency, roles, texts
 from bot.config import Config
 from bot.database import Repo
 from bot.keyboards import (
@@ -51,6 +51,7 @@ class AddProduct(StatesGroup):
 
 class EditField(StatesGroup):
     price = State()
+    token_price = State()
     stock = State()
     delivery = State()
     photo = State()
@@ -246,6 +247,32 @@ async def cb_edit_price(call: CallbackQuery, cfg: Config, repo: Repo, state: FSM
     await call.answer()
 
 
+@router.callback_query(F.data.startswith("adm:tprice:"))
+async def cb_edit_token_price(
+    call: CallbackQuery, cfg: Config, repo: Repo, state: FSMContext
+) -> None:
+    if not _is_admin(call, cfg) or call.data is None or call.message is None:
+        await call.answer(texts.NOT_ADMIN, show_alert=True)
+        return
+    pid = _parse_int(call.data.split(":", 2)[2])
+    if pid is None:
+        await call.answer()
+        return
+    p = await repo.product(pid)
+    if p is None:
+        await call.answer("Товар не найден", show_alert=True)
+        return
+    await state.set_state(EditField.token_price)
+    await state.update_data(pid=pid)
+    await call.message.edit_text(
+        texts.ask_token_price(
+            p.title, p.price_tokens, p.price_stars * currency.TOKEN_RATE
+        ),
+        reply_markup=cancel_kb(f"adm:p:{pid}"),
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data.startswith("adm:stock:"))
 async def cb_edit_stock(call: CallbackQuery, cfg: Config, repo: Repo, state: FSMContext) -> None:
     if not _is_admin(call, cfg) or call.data is None or call.message is None:
@@ -295,6 +322,29 @@ async def set_price(message: Message, cfg: Config, repo: Repo, state: FSMContext
     data = await state.get_data()
     pid = int(data.get("pid", 0))
     await repo.set_price(pid, value)
+    await state.clear()
+    p = await repo.product(pid)
+    if p is None:
+        await message.answer("Товар не найден.")
+        return
+    cat = await repo.category(p.category_slug)
+    await message.answer(
+        texts.product_admin_card(p, cat.title if cat else p.category_slug),
+        reply_markup=admin_product_card(p),
+    )
+
+
+@router.message(StateFilter(EditField.token_price))
+async def set_token_price(message: Message, cfg: Config, repo: Repo, state: FSMContext) -> None:
+    if message.from_user is None or not cfg.is_admin(message.from_user):
+        return
+    value = _parse_int(message.text or "")
+    if value is None or value < 0 or value > 10_000_000:
+        await message.answer(texts.TOKEN_PRICE_BAD)
+        return
+    data = await state.get_data()
+    pid = int(data.get("pid", 0))
+    await repo.set_token_price(pid, value)
     await state.clear()
     p = await repo.product(pid)
     if p is None:

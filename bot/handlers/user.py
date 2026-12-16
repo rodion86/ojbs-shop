@@ -63,7 +63,9 @@ async def render_menu(cfg: Config, repo: Repo, user: Any) -> tuple[str, object]:
         is_support=role == roles.SUPPORT,
         is_seller=role == roles.SELLER,
     )
-    return texts.main_menu(cfg), kb
+    uid = int(getattr(user, "id", 0) or 0)
+    balance = await repo.balance_of(uid) if uid else 0
+    return texts.main_menu(cfg, balance), kb
 
 
 @router.message(CommandStart(deep_link=True))
@@ -233,9 +235,10 @@ async def cb_profile(call: CallbackQuery, repo: Repo) -> None:
     paid = [o for o in orders if o["status"] == "paid"]
     stars = sum(int(o["amount"]) for o in paid)
     name = call.from_user.first_name or call.from_user.username or "друг"
+    balance = await repo.balance_of(call.from_user.id)
     await _render(
         call,
-        texts.profile(name, call.from_user.id, len(paid), stars),
+        texts.profile(name, call.from_user.id, len(paid), stars, balance),
         back_menu(),
     )
     await call.answer()

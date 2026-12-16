@@ -8,6 +8,8 @@ from pathlib import Path
 
 import aiosqlite
 
+from bot.currency import TOKEN_RATE
+
 SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -25,6 +27,7 @@ CREATE TABLE IF NOT EXISTS products (
     title         TEXT NOT NULL,
     description   TEXT NOT NULL DEFAULT '',
     price_stars   INTEGER NOT NULL CHECK (price_stars > 0),
+    price_tokens  INTEGER NOT NULL DEFAULT 0,    -- 0 = авто: price_stars * 2
     stock         INTEGER NOT NULL DEFAULT -1,   -- -1 = без ограничений
     delivery      TEXT NOT NULL DEFAULT '',      -- что получает покупатель
     photo_id      TEXT NOT NULL DEFAULT '',      -- telegram file_id картинки
@@ -44,6 +47,7 @@ CREATE TABLE IF NOT EXISTS orders (
     product_id  INTEGER NOT NULL,
     title       TEXT NOT NULL,
     amount      INTEGER NOT NULL,
+    tokens      INTEGER NOT NULL DEFAULT 0,  -- сколько токенов начислено/списано
     payload     TEXT NOT NULL UNIQUE,
     status      TEXT NOT NULL DEFAULT 'pending',
     charge_id   TEXT,
@@ -58,6 +62,7 @@ CREATE TABLE IF NOT EXISTS users (
     username      TEXT,
     first_name    TEXT,
     is_admin      INTEGER NOT NULL DEFAULT 0,
+    balance       INTEGER NOT NULL DEFAULT 0,  -- внутренние токены (1 ⭐ = 2 🪙)
     phone         TEXT,
     registered_at TEXT,
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
@@ -125,6 +130,33 @@ CREATE TABLE IF NOT EXISTS wheel_spins (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wheel_spins_user ON wheel_spins(user_id, id DESC);
+
+-- Покупка токенов за звёзды Telegram (отдельно от заказов товаров).
+CREATE TABLE IF NOT EXISTS token_orders (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    tokens     INTEGER NOT NULL,
+    stars      INTEGER NOT NULL,
+    payload    TEXT NOT NULL UNIQUE,
+    status     TEXT NOT NULL DEFAULT 'pending',
+    charge_id  TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    paid_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_token_orders_user ON token_orders(user_id, id DESC);
+
+-- Журнал движения токенов: пополнения, выдача админом, покупки, возвраты.
+CREATE TABLE IF NOT EXISTS token_ledger (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    delta      INTEGER NOT NULL,
+    kind       TEXT NOT NULL,          -- topup | admin | purchase | refund
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_token_ledger_user ON token_ledger(user_id, id DESC);
 """
 
 SEED: tuple[tuple[str, str, str, int], ...] = (
@@ -184,10 +216,18 @@ class Product:
     active: int
     owner_id: int = 0
     review: int = 0
+    price_tokens: int = 0
 
     @property
     def unlimited(self) -> bool:
         return self.stock < 0
+
+    @property
+    def token_price(self) -> int:
+        """Цена в токенах. 0 в базе = авто по курсу price_stars * 2."""
+        if self.price_tokens > 0:
+            return self.price_tokens
+        return self.price_stars * TOKEN_RATE
 
     @property
     def in_stock(self) -> bool:
@@ -215,6 +255,7 @@ def _row_to_product(row: aiosqlite.Row) -> Product:
         active=row["active"],
         owner_id=row["owner_id"] if "owner_id" in row.keys() else 0,
         review=row["review"] if "review" in row.keys() else 0,
+        price_tokens=row["price_tokens"] if "price_tokens" in row.keys() else 0,
     )
 
 
@@ -254,6 +295,10 @@ class Repo:
             await self.db.execute(
                 "ALTER TABLE products ADD COLUMN review INTEGER NOT NULL DEFAULT 0"
             )
+        if "price_tokens" not in cols:
+            await self.db.execute(
+                "ALTER TABLE products ADD COLUMN price_tokens INTEGER NOT NULL DEFAULT 0"
+            )
         await self.db.commit()
 
         # Старая таблица персонала знала только admin/support — CHECK не даёт
@@ -290,6 +335,18 @@ class Repo:
             await self.db.execute("ALTER TABLE users ADD COLUMN phone TEXT")
         if "registered_at" not in ucols:
             await self.db.execute("ALTER TABLE users ADD COLUMN registered_at TEXT")
+        if "balance" not in ucols:
+            await self.db.execute(
+                "ALTER TABLE users ADD COLUMN balance INTEGER NOT NULL DEFAULT 0"
+            )
+        await self.db.commit()
+
+        cur = await self.db.execute("PRAGMA table_info(orders)")
+        ocols = {row["name"] for row in await cur.fetchall()}
+        if "tokens" not in ocols:
+            await self.db.execute(
+                "ALTER TABLE orders ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0"
+            )
         await self.db.commit()
 
         cur = await self.db.execute("PRAGMA table_info(tickets)")
@@ -390,8 +447,28 @@ class Repo:
 
     async def user_card(self, user_id: int) -> dict[str, object] | None:
         cur = await self.db.execute(
-            "SELECT id, username, first_name FROM users WHERE id = ?", (user_id,)
+            "SELECT id, username, first_name, balance FROM users WHERE id = ?",
+            (user_id,),
         )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def find_user(self, key: str) -> dict[str, object] | None:
+        """Ищет пользователя по числовому id или нику (без @)."""
+        raw = key.strip()
+        if not raw:
+            return None
+        if raw.isdigit():
+            cur = await self.db.execute(
+                "SELECT id, username, first_name, balance FROM users WHERE id = ?",
+                (int(raw),),
+            )
+        else:
+            cur = await self.db.execute(
+                "SELECT id, username, first_name, balance FROM users "
+                "WHERE lower(username) = ?",
+                (raw.lstrip("@").lower(),),
+            )
         row = await cur.fetchone()
         return dict(row) if row else None
 
@@ -450,6 +527,14 @@ class Repo:
     async def set_price(self, product_id: int, price_stars: int) -> None:
         await self.db.execute(
             "UPDATE products SET price_stars = ? WHERE id = ?", (price_stars, product_id)
+        )
+        await self.db.commit()
+
+    async def set_token_price(self, product_id: int, price_tokens: int) -> None:
+        """0 — авто по курсу (звёзды * 2)."""
+        await self.db.execute(
+            "UPDATE products SET price_tokens = ? WHERE id = ?",
+            (max(0, price_tokens), product_id),
         )
         await self.db.commit()
 
@@ -557,7 +642,7 @@ class Repo:
 
     async def buyers(self, limit: int = 20) -> list[dict[str, object]]:
         cur = await self.db.execute(
-            "SELECT u.id, u.username, u.first_name, u.last_seen, "
+            "SELECT u.id, u.username, u.first_name, u.last_seen, u.balance, "
             "COUNT(o.id) AS orders_count, "
             "COALESCE(SUM(CASE WHEN o.status = 'paid' THEN o.amount ELSE 0 END), 0) AS spent "
             "FROM users u LEFT JOIN orders o ON o.user_id = u.id "
@@ -641,6 +726,7 @@ class Repo:
                 "SELECT COUNT(*) FROM users WHERE phone IS NOT NULL AND phone <> ''"
             ),
             "review": await scalar("SELECT COUNT(*) FROM products WHERE review = 1"),
+            "tokens": await scalar("SELECT COALESCE(SUM(balance), 0) FROM users"),
         }
 
     async def export_rows(self) -> list[dict[str, object]]:
@@ -888,6 +974,142 @@ class Repo:
         )
         row = await cur.fetchone()
         return int(row[0]) if row else 0
+
+    # ---------------- токены ----------------
+    async def balance_of(self, user_id: int) -> int:
+        cur = await self.db.execute(
+            "SELECT balance FROM users WHERE id = ?", (user_id,)
+        )
+        row = await cur.fetchone()
+        return int(row["balance"]) if row and row["balance"] else 0
+
+    async def add_tokens(
+        self, user_id: int, delta: int, kind: str, note: str = ""
+    ) -> int:
+        """Меняет баланс на delta (плюс/минус) и пишет в журнал.
+
+        Для списания по инициативе админа допустим минус; баланс ниже нуля
+        не уходит — вызывающий код проверяет shortfall заранее.
+        """
+        await self.db.execute(
+            "INSERT INTO users (id, balance) VALUES (?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET balance = MAX(0, users.balance + ?)",
+            (user_id, max(0, delta), delta),
+        )
+        await self.db.execute(
+            "INSERT INTO token_ledger (user_id, delta, kind, note) VALUES (?, ?, ?, ?)",
+            (user_id, delta, kind, note[:200]),
+        )
+        await self.db.commit()
+        return await self.balance_of(user_id)
+
+    async def spend_tokens(self, user_id: int, amount: int, note: str = "") -> bool:
+        """Атомарно списывает токены. False — не хватило баланса."""
+        if amount <= 0:
+            return False
+        cur = await self.db.execute(
+            "UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ?",
+            (amount, user_id, amount),
+        )
+        if cur.rowcount <= 0:
+            await self.db.commit()
+            return False
+        await self.db.execute(
+            "INSERT INTO token_ledger (user_id, delta, kind, note) VALUES (?, ?, 'purchase', ?)",
+            (user_id, -amount, note[:200]),
+        )
+        await self.db.commit()
+        return True
+
+    async def token_ledger(self, user_id: int, limit: int = 10) -> list[dict[str, object]]:
+        cur = await self.db.execute(
+            "SELECT * FROM token_ledger WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def create_token_order(
+        self, user_id: int, tokens: int, stars: int, payload: str
+    ) -> int:
+        cur = await self.db.execute(
+            "INSERT INTO token_orders (user_id, tokens, stars, payload) VALUES (?, ?, ?, ?)",
+            (user_id, tokens, stars, payload),
+        )
+        await self.db.commit()
+        return int(cur.lastrowid)
+
+    async def token_order_by_payload(self, payload: str) -> dict[str, object] | None:
+        cur = await self.db.execute(
+            "SELECT * FROM token_orders WHERE payload = ?", (payload,)
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def mark_token_order_paid(self, order_id: int, charge_id: str) -> bool:
+        cur = await self.db.execute(
+            "UPDATE token_orders SET status = 'paid', charge_id = ?, paid_at = datetime('now') "
+            "WHERE id = ? AND status = 'pending'",
+            (charge_id, order_id),
+        )
+        await self.db.commit()
+        return cur.rowcount > 0
+
+    async def token_topups(self, user_id: int, limit: int = 10) -> list[dict[str, object]]:
+        cur = await self.db.execute(
+            "SELECT * FROM token_orders WHERE user_id = ? AND status = 'paid' "
+            "ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def log_token_purchase(
+        self,
+        user_id: int,
+        username: str | None,
+        product: Product,
+        tokens: int,
+        payload: str,
+    ) -> int:
+        """Покупка товара за токены: в истории заказ на 0 ⭐ с пометкой токенов."""
+        cur = await self.db.execute(
+            "INSERT INTO orders "
+            "(user_id, username, product_id, title, amount, tokens, payload, status, charge_id, paid_at) "
+            "VALUES (?, ?, ?, ?, 0, ?, ?, 'paid', 'tokens', datetime('now'))",
+            (user_id, username, product.id, product.title, tokens, payload),
+        )
+        await self.db.commit()
+        return int(cur.lastrowid)
+
+    async def token_holders(self, limit: int = 20) -> list[dict[str, object]]:
+        cur = await self.db.execute(
+            "SELECT id, username, first_name, balance FROM users "
+            "WHERE balance <> 0 ORDER BY balance DESC, id LIMIT ?",
+            (limit,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def token_stats(self) -> dict[str, int]:
+        async def scalar(sql: str, args: tuple[object, ...] = ()) -> int:
+            cur = await self.db.execute(sql, args)
+            row = await cur.fetchone()
+            return int(row[0]) if row and row[0] is not None else 0
+
+        return {
+            "balance": await scalar("SELECT COALESCE(SUM(balance), 0) FROM users"),
+            "holders": await scalar("SELECT COUNT(*) FROM users WHERE balance > 0"),
+            "topup": await scalar(
+                "SELECT COALESCE(SUM(tokens), 0) FROM token_orders WHERE status = 'paid'"
+            ),
+            "stars": await scalar(
+                "SELECT COALESCE(SUM(stars), 0) FROM token_orders WHERE status = 'paid'"
+            ),
+            "admin": await scalar(
+                "SELECT COALESCE(SUM(delta), 0) FROM token_ledger WHERE kind = 'admin'"
+            ),
+            "spent": await scalar(
+                "SELECT COALESCE(-SUM(delta), 0) FROM token_ledger WHERE kind = 'purchase'"
+            ),
+        }
 
     # ---------------- барабан ----------------
     _WHEEL_SELECT = (

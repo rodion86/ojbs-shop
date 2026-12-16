@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bot import wheel
+from bot import currency, wheel
 from bot.config import Config
 from bot.database import Product
 
@@ -22,13 +22,19 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     return many
 
 
-def main_menu(cfg: Config) -> str:
+def main_menu(cfg: Config, balance: int | None = None) -> str:
+    balance_line = (
+        f"🪙 Баланс: <b>{currency.format_tokens(balance)}</b>\n"
+        if balance is not None
+        else ""
+    )
     return (
         f"✨ <b>{cfg.shop_name.upper()}</b> ✨\n"
         f"<i>{cfg.tagline}</i>\n"
         f"{RULE}\n"
+        f"{balance_line}"
         "🛍 <b>Каталог</b> — разделы кнопками ниже.\n"
-        "💎 Цены в звёздах Telegram.\n"
+        "💎 Цены в звёздах Telegram или 🪙 токенах (1 ⭐ = 2 🪙).\n"
         "⚡ Выдача сразу после оплаты.\n"
         f"{RULE}\n"
         f"🛟 Поддержка: {cfg.support}"
@@ -54,6 +60,7 @@ def product_card(p: Product) -> str:
         f"{body}\n"
         f"{RULE}\n"
         f"💎 Цена: <b>{p.price_stars} ⭐</b>\n"
+        f"🪙 Или: <b>{currency.format_tokens(p.token_price)}</b>\n"
         f"📦 Наличие: <b>{stock}</b>\n"
         "⚡ Выдача придёт этим же чатом сразу после оплаты."
     )
@@ -95,7 +102,9 @@ def paid_notice(order_id: int, title: str, stars: int) -> str:
     )
 
 
-def profile(name: str, user_id: int, paid: int, stars: int) -> str:
+def profile(
+    name: str, user_id: int, paid: int, stars: int, balance: int = 0
+) -> str:
     word = _plural(paid, "покупка", "покупки", "покупок")
     return (
         "👤 <b>Профиль</b>\n"
@@ -103,6 +112,7 @@ def profile(name: str, user_id: int, paid: int, stars: int) -> str:
         f"🙋 Имя: <b>{name}</b>\n"
         f"🆔 ID: <code>{user_id}</code>\n"
         f"{RULE}\n"
+        f"🪙 Баланс: <b>{currency.format_tokens(balance)}</b>\n"
         f"🧾 Покупок: <b>{paid}</b> {word}\n"
         f"⭐ Потрачено: <b>{stars}</b> звёзд"
     )
@@ -124,7 +134,13 @@ def history(rows: list[dict[str, object]]) -> str:
             title = title[:39] + "…"
         when = str(r.get("created_at") or "")[:16]
         tail = f" · <i>{when}</i>" if when else ""
-        price = "бонус 🎁" if int(r["amount"]) == 0 else f"{r['amount']} ⭐"
+        tokens = int(r.get("tokens") or 0)
+        if str(r.get("charge_id") or "") == "tokens" and tokens:
+            price = currency.format_tokens(tokens)
+        elif int(r["amount"]) == 0:
+            price = "бонус 🎁"
+        else:
+            price = f"{r['amount']} ⭐"
         chunks.append(f"{mark} <code>#{r['id']}</code> {title} — <b>{price}</b>{tail}")
     return "\n".join(chunks)
 
@@ -138,6 +154,7 @@ def admin_panel(stats: dict[str, int]) -> str:
         f"{stats.get('online_60', 0)} за час\n"
         f"🧾 Заказов: <b>{stats['orders']}</b> · оплачено <b>{stats['paid']}</b>\n"
         f"⭐ Оборот: <b>{stats['stars']} ⭐</b>\n"
+        f"🪙 На балансах: <b>{currency.format_tokens(stats.get('tokens', 0))}</b>\n"
         f"🎫 Обращений в работе: <b>{stats.get('tickets_open', 0)}</b>\n"
         f"📱 С номером: <b>{stats.get('registered', 0)}</b>\n"
         f"🧾 На проверке: <b>{stats.get('review', 0)}</b>\n"
@@ -167,7 +184,8 @@ def product_admin_card(p: Product, cat_title: str) -> str:
         f"<b>{p.title}</b> <code>#{p.id}</code>\n"
         f"{LINE}\n"
         f"Раздел: <b>{cat_title}</b>\n"
-        f"Цена: <b>{p.price_stars} ⭐</b>\n"
+        f"Цена: <b>{p.price_stars} ⭐</b> · <b>{currency.format_tokens(p.token_price)}</b>"
+        f"{' (авто)' if p.price_tokens <= 0 else ' (своя)'}\n"
         f"Наличие: <b>{p.stock_label}</b>\n"
         f"Статус: <b>{'виден' if p.active else 'скрыт'}</b>\n"
         f"Фото: <b>{photo}</b>\n\n"
@@ -190,9 +208,17 @@ def admin_orders_list(rows: list[dict[str, object]]) -> str:
         title = str(r["title"])
         if len(title) > 28:
             title = title[:27] + "…"
+        charge = str(r.get("charge_id") or "")
+        tokens = int(r.get("tokens") or 0)
+        if charge == "tokens" and tokens:
+            amount = currency.format_tokens(tokens)
+        elif int(r["amount"]) == 0 and charge == "wheel":
+            amount = "бонус 🎁"
+        else:
+            amount = f"{r['amount']} ⭐"
         chunks.append(
             f"{mark} <code>#{r['id']}</code> {title}\n"
-            f"    {who} · {r['amount']} ⭐"
+            f"    {who} · {amount}"
         )
     return "\n".join(chunks)
 
@@ -223,11 +249,19 @@ def admin_order_card(o: dict[str, object]) -> str:
     paid = "✅ оплачен" if o["status"] == "paid" else f"⏳ {o['status']}"
     who = o.get("buyer_name") or "—"
     uname = f"@{o['buyer_username']}" if o.get("buyer_username") else "нет"
+    tokens = int(o.get("tokens") or 0)
+    charge = str(o.get("charge_id") or "")
+    if charge == "tokens" and tokens:
+        amount = f"<b>{currency.format_tokens(tokens)}</b> (токены)"
+    elif int(o["amount"]) == 0 and charge == "wheel":
+        amount = "<b>бонус 🎁</b> (барабан)"
+    else:
+        amount = f"<b>{o['amount']} ⭐</b>"
     return (
         f"🧾 <b>Заказ #{o['id']}</b>\n"
         f"{LINE}\n"
         f"Товар: <b>{o['title']}</b>\n"
-        f"Сумма: <b>{o['amount']} ⭐</b>\n"
+        f"Сумма: {amount}\n"
         f"Статус: <b>{paid}</b>\n\n"
         f"Покупатель: <b>{who}</b>\n"
         f"Username: <b>{uname}</b>\n"
@@ -245,7 +279,8 @@ def admin_buyers_list(rows: list[dict[str, object]]) -> str:
         name = r["first_name"] or r["username"] or str(r["id"])
         uname = f" @{r['username']}" if r["username"] else ""
         chunks.append(
-            f"• <b>{name}</b>{uname} — {r['orders_count']} зак. · {r['spent']} ⭐"
+            f"• <b>{name}</b>{uname} — {r['orders_count']} зак. · {r['spent']} ⭐ · "
+            f"{currency.format_tokens(int(r.get('balance') or 0))}"
         )
     return "\n".join(chunks)
 
@@ -262,6 +297,7 @@ def admin_buyer_card(
         f"Username: <b>{uname}</b>",
         f"ID: <code>{u['id']}</code>",
         f"Телефон: <code>{phone}</code>" if phone else "Телефон: не указан",
+        f"🪙 Баланс: <b>{currency.format_tokens(int(u.get('balance') or 0))}</b>",
         f"Последний визит: {u['last_seen']}",
         "",
         "<b>Заказы:</b>",
@@ -270,7 +306,14 @@ def admin_buyer_card(
         lines.append("— пусто")
     for o in orders:
         mark = "✅" if o["status"] == "paid" else "⏳"
-        lines.append(f"{mark} <code>#{o['id']}</code> {o['title']} — {o['amount']} ⭐")
+        tokens = int(o.get("tokens") or 0)
+        if str(o.get("charge_id") or "") == "tokens" and tokens:
+            price = currency.format_tokens(tokens)
+        elif int(o["amount"]) == 0:
+            price = "бонус 🎁" if str(o.get("charge_id") or "") == "wheel" else "0 ⭐"
+        else:
+            price = f"{o['amount']} ⭐"
+        lines.append(f"{mark} <code>#{o['id']}</code> {o['title']} — {price}")
     return "\n".join(lines)
 
 
@@ -456,7 +499,7 @@ def seller_card(p: object, owner_name: str = "ты") -> str:
         f"{LINE}\n"
         f"Статус: <b>{status}</b>\n"
         f"Раздел: <code>{p.category_slug}</code>\n"
-        f"Цена: <b>{p.price_stars} ⭐</b>\n"
+        f"Цена: <b>{p.price_stars} ⭐</b> · <b>{currency.format_tokens(p.token_price)}</b>\n"
         f"Наличие: <b>{p.stock_label}</b>\n"
         f"Фото: {photo}\n"
         f"{LINE}\n"
@@ -669,6 +712,215 @@ def roles_list(items: list[dict[str, object]]) -> str:
         "Продавец — только свои товары, новые уходят на проверку админу.</i>"
     )
     return "\n".join(chunks)
+
+
+# ---------------- токены ----------------
+def wallet_home(balance: int, topups: list[dict[str, object]] | None = None) -> str:
+    chunks = [
+        "🪙 <b>Токены</b>",
+        RULE,
+        f"Баланс: <b>{currency.format_tokens(balance)}</b>",
+        f"Курс: <b>1 ⭐ = {currency.TOKEN_RATE} 🪙</b>",
+        "",
+        "Пополняй токены звёздами Telegram — зачислятся сразу.",
+        "В магазине можно платить звёздами <b>или</b> токенами.",
+        f"{RULE}",
+        "💳 <b>Пополнить</b> — кнопки ниже или своя сумма.",
+    ]
+    if topups:
+        chunks.append("")
+        chunks.append("🧾 <b>Последние пополнения:</b>")
+        for t in topups[:5]:
+            when = str(t.get("paid_at") or t.get("created_at") or "")[:16]
+            chunks.append(
+                f"• <code>#{t['id']}</code> +{currency.format_tokens(int(t['tokens']))} "
+                f"за {t['stars']} ⭐ · <i>{when}</i>"
+            )
+    return "\n".join(chunks)
+
+
+def pack_label(stars: int) -> str:
+    return f"{stars} ⭐ → {currency.format_tokens(currency.tokens_for_stars(stars))}"
+
+
+def wallet_ask_stars(balance: int) -> str:
+    return (
+        "🪙 <b>Своя сумма пополнения</b>\n"
+        f"{RULE}\n"
+        f"Баланс: <b>{currency.format_tokens(balance)}</b>\n\n"
+        f"Пришли число звёзд от <b>{currency.MIN_TOPUP_STARS}</b> "
+        f"до <b>{currency.MAX_TOPUP_STARS}</b>.\n"
+        f"На баланс упадёт <b>звёзды × {currency.TOKEN_RATE}</b> токенов.\n\n"
+        "<i>Пример: 50 → 100 🪙</i>"
+    )
+
+
+WALLET_BAD_STARS = (
+    f"❌ Нужно целое число звёзд от {currency.MIN_TOPUP_STARS} "
+    f"до {currency.MAX_TOPUP_STARS}. Попробуй ещё раз."
+)
+
+
+def token_invoice_title(tokens: int) -> str:
+    return f"Токены +{tokens} 🪙"
+
+
+def token_invoice_description(stars: int, tokens: int) -> str:
+    return (
+        f"Пополнение внутреннего баланса: {tokens} токенов за {stars} звёзд. "
+        f"Курс 1 ⭐ = {currency.TOKEN_RATE} 🪙. Токенами можно платить в магазине."
+    )
+
+
+def token_paid(order_id: int, stars: int, tokens: int, balance: int) -> str:
+    return (
+        "✅ <b>Токены зачислены</b>\n"
+        f"{LINE}\n"
+        f"🧾 Пополнение <code>#{order_id}</code>\n"
+        f"💎 Списано: <b>{stars} ⭐</b>\n"
+        f"🪙 Начислено: <b>+{currency.format_tokens(tokens)}</b>\n"
+        f"{LINE}\n"
+        f"Баланс: <b>{currency.format_tokens(balance)}</b>"
+    )
+
+
+def token_purchase_notice(
+    order_id: int, title: str, tokens: int, balance: int
+) -> str:
+    return (
+        "💚 <b>Оплачено токенами</b>\n"
+        f"{LINE}\n"
+        f"Заказ <code>#{order_id}</code> · {title}\n"
+        f"Списано: <b>{currency.format_tokens(tokens)}</b>\n"
+        f"Остаток: <b>{currency.format_tokens(balance)}</b>\n\n"
+        "Выдача ниже 👇"
+    )
+
+
+def token_delivery(product: Product, order_id: int, cfg: Config) -> str:
+    body = product.delivery.strip() or "Администратор свяжется с тобой в течение 15 минут."
+    return (
+        "✅ <b>Покупка за токены</b>\n"
+        f"{LINE}\n"
+        f"🧾 Заказ <code>#{order_id}</code>\n"
+        f"📦 Товар: <b>{product.title}</b>\n\n"
+        f"{body}\n"
+        f"{LINE}\n"
+        f"🛟 Проблема с товаром — {cfg.support}\n"
+        "Сохрани номер заказа, по нему ищу моментально."
+    )
+
+
+def tokens_not_enough(balance: int, need: int) -> str:
+    missing = currency.shortfall(balance, need)
+    return (
+        "🪙 <b>Не хватает токенов</b>\n"
+        f"{RULE}\n"
+        f"Баланс: <b>{currency.format_tokens(balance)}</b>\n"
+        f"Нужно: <b>{currency.format_tokens(need)}</b>\n"
+        f"Не хватает: <b>{currency.format_tokens(missing)}</b>\n\n"
+        f"Пополнить можно в разделе 🪙 Токены (1 ⭐ = {currency.TOKEN_RATE} 🪙)."
+    )
+
+
+def tokens_granted(delta: int, balance: int) -> str:
+    if delta > 0:
+        head = f"🪙 <b>Токены начислены:</b> +{currency.format_tokens(delta)}"
+    else:
+        head = f"🪙 <b>Токены списаны:</b> −{currency.format_tokens(abs(delta))}"
+    return (
+        f"{head}\n"
+        f"{LINE}\n"
+        f"Баланс: <b>{currency.format_tokens(balance)}</b>"
+    )
+
+
+def admin_tokens(stats: dict[str, int], holders: list[dict[str, object]]) -> str:
+    chunks = [
+        "🪙 <b>Токены · статистика</b>",
+        RULE,
+        f"На балансах: <b>{currency.format_tokens(stats.get('balance', 0))}</b> "
+        f"у <b>{stats.get('holders', 0)}</b> чел.",
+        f"Куплено за звёзды: <b>{currency.format_tokens(stats.get('topup', 0))}</b> "
+        f"({stats.get('stars', 0)} ⭐)",
+        f"Выдано админами: <b>{currency.format_tokens(stats.get('admin', 0))}</b>",
+        f"Потрачено в магазине: <b>{currency.format_tokens(stats.get('spent', 0))}</b>",
+        RULE,
+        "Пополнение для покупателей — в карточке покупателя кнопкой "
+        "«🪙 Изменить баланс».",
+    ]
+    if holders:
+        chunks.append("")
+        chunks.append("🏆 <b>Топ балансов:</b>")
+        for h in holders:
+            name = h.get("first_name") or h.get("username") or str(h.get("id"))
+            uname = f" @{h['username']}" if h.get("username") else ""
+            chunks.append(
+                f"• <b>{name}</b>{uname} — {currency.format_tokens(int(h['balance']))}"
+            )
+    return "\n".join(chunks)
+
+
+def token_holders_kb_rows(holders: list[dict[str, object]]) -> list[tuple[int, str]]:
+    """(user_id, подпись) для кнопок в разделе токенов."""
+    out: list[tuple[int, str]] = []
+    for h in holders:
+        name = h.get("first_name") or h.get("username") or str(h.get("id"))
+        label = f"🪙 {name} · {currency.format_tokens(int(h['balance']))}"
+        out.append((int(h["id"]), label[:60]))
+    return out
+
+
+def ask_grant_amount(
+    user_id: int, who: str, balance: int
+) -> str:
+    return (
+        "🪙 <b>Изменить баланс</b>\n"
+        f"{RULE}\n"
+        f"Пользователь: <b>{who}</b> · <code>{user_id}</code>\n"
+        f"Сейчас: <b>{currency.format_tokens(balance)}</b>\n\n"
+        "Пришли сумму:\n"
+        "• <code>100</code> — начислить 100 🪙\n"
+        "• <code>-50</code> — списать 50 🪙\n\n"
+        "<i>Пользователь получит уведомление о зачислении или списании.</i>"
+    )
+
+
+GRANT_BAD = (
+    f"❌ Нужно целое число, не ноль. Например: <code>100</code> или <code>-50</code>.\n"
+    f"Максимум за раз: {currency.format_tokens(currency.MAX_GRANT_TOKENS)}."
+)
+
+GRANT_NOT_ENOUGH = "❌ У пользователя не хватает токенов для списания столько."
+
+
+def grant_done(who: str, delta: int, balance: int) -> str:
+    sign = "начислено" if delta > 0 else "списано"
+    return (
+        f"✅ Готово: {sign} <b>{currency.format_tokens(abs(delta))}</b>\n"
+        f"👤 {who}\n"
+        f"🪙 Новый баланс: <b>{currency.format_tokens(balance)}</b>"
+    )
+
+
+def ask_token_price(title: str, current: int, auto: int) -> str:
+    mode = "авто" if current <= 0 else "своя"
+    shown = auto if current <= 0 else current
+    return (
+        "🪙 <b>Цена в токенах</b>\n"
+        f"{RULE}\n"
+        f"Товар: <b>{title}</b>\n"
+        f"Сейчас: <b>{currency.format_tokens(shown)}</b> ({mode})\n\n"
+        "Пришли целое число токенов от <b>1</b> до <b>10 000 000</b>.\n"
+        "<code>0</code> — вернуть авто-цену (звёзды × "
+        f"{currency.TOKEN_RATE} = {currency.format_tokens(auto)})."
+    )
+
+
+TOKEN_PRICE_BAD = (
+    "❌ Нужно целое число от 0 до 10 000 000.\n"
+    "0 — авто по курсу (звёзды × 2)."
+)
 
 
 # ---------------- барабан ----------------

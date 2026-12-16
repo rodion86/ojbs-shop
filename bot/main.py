@@ -18,7 +18,7 @@ from aiogram.types import BotCommand, BotCommandScopeDefault
 from bot import db_sync
 from bot.config import Config, load_config
 from bot.database import Repo
-from bot.handlers import admin, payments, seller, support, user, wheel
+from bot.handlers import admin, payments, seller, support, user, wallet, wheel
 from bot.middlewares import ActivityMiddleware
 from bot import registration
 
@@ -71,6 +71,7 @@ async def _set_commands(bot: Bot) -> None:
             BotCommand(command="start", description="Каталог и меню"),
             BotCommand(command="menu", description="Главное меню"),
             BotCommand(command="bonus", description="Ежедневный барабан"),
+            BotCommand(command="tokens", description="Токены и баланс"),
             BotCommand(command="id", description="Мои данные"),
             BotCommand(command="cancel", description="Отменить ввод"),
         ],
@@ -110,6 +111,7 @@ async def run() -> None:
     dp.include_router(seller.router)
     dp.include_router(support.router)
     dp.include_router(payments.router)
+    dp.include_router(wallet.router)
     dp.include_router(wheel.router)
     dp.include_router(user.router)
 

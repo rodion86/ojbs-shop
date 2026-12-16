@@ -13,12 +13,13 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-QUERY = """
+QUERY_HEAD = """
 SELECT p.id,
        p.category_slug,
        p.title,
        p.description,
        p.price_stars,
+       {tokens} AS price_tokens,
        p.stock,
        p.active,
        c.title AS category_title,
@@ -43,7 +44,13 @@ def main() -> None:
 
     con = sqlite3.connect(db_path)
     con.row_factory = sqlite3.Row
-    rows = [dict(r) for r in con.execute(QUERY).fetchall()]
+    cols = {r[1] for r in con.execute("PRAGMA table_info(products)").fetchall()}
+    tokens_expr = (
+        "CASE WHEN p.price_tokens > 0 THEN p.price_tokens ELSE p.price_stars * 2 END"
+        if "price_tokens" in cols
+        else "p.price_stars * 2"
+    )
+    rows = [dict(r) for r in con.execute(QUERY_HEAD.format(tokens=tokens_expr)).fetchall()]
     con.close()
 
     payload = {
