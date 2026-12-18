@@ -6,7 +6,7 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
-from bot import currency, wheel
+from bot import contest, currency, wheel
 from bot.database import Category, Product
 
 PAGE_SIZE = 8
@@ -48,6 +48,14 @@ def main_menu(
     if pair:
         rows.append(pair)
 
+    rows.append(
+        [
+            Btn(
+                text=f"🎉 Конкурс · {currency.format_tokens(contest.DEFAULT_PRIZE_TOKENS)}",
+                callback_data="contest",
+            )
+        ]
+    )
     rows.append(
         [
             Btn(text="🎁 Бонус-барабан", callback_data="wheel"),
@@ -166,8 +174,8 @@ def admin_menu() -> Kb:
             [Btn(text="🎫 Обращения", callback_data="st"), Btn(text="👮 Роли", callback_data="adm:roles")],
             [Btn(text="🧾 На проверке", callback_data="adm:review")],
             [Btn(text="📱 Регистрации", callback_data="adm:regs"), Btn(text="🟢 Онлайн", callback_data="adm:online")],
-            [Btn(text="🎁 Барабан", callback_data="adm:wheel"), Btn(text="🪙 Токены", callback_data="adm:tokens")],
-            [Btn(text="🗂 Разделы", callback_data="adm:cats")],
+            [Btn(text="🎉 Конкурс", callback_data="adm:contest"), Btn(text="🎁 Барабан", callback_data="adm:wheel")],
+            [Btn(text="🪙 Токены", callback_data="adm:tokens"), Btn(text="🗂 Разделы", callback_data="adm:cats")],
             [Btn(text="🏠 Выйти в магазин", callback_data="menu")],
         ]
     )
@@ -679,5 +687,68 @@ def admin_grant_cancel(uid: int) -> Kb:
     return _grid(
         [
             [Btn(text="◀️ Отмена", callback_data=f"adm:buyer:{uid}")],
+        ]
+    )
+
+
+# ---------------- конкурс ----------------
+def contest_kb(entered: bool) -> Kb:
+    rows: list[list[Btn]] = []
+    if entered:
+        rows.append([Btn(text="✅ Ты в розыгрыше", callback_data="noop")])
+    else:
+        rows.append([Btn(text="🎟 Участвовать · бесплатно", callback_data="contest:join")])
+    rows.append(
+        [
+            Btn(text="🔄 Обновить", callback_data="contest"),
+            Btn(text="🏠 В меню", callback_data="menu"),
+        ]
+    )
+    return _grid(rows)
+
+
+def contest_winner_kb() -> Kb:
+    return _grid(
+        [
+            [
+                Btn(text="🎉 К конкурсу", callback_data="contest"),
+                Btn(text="🏠 В меню", callback_data="menu"),
+            ]
+        ]
+    )
+
+
+def admin_contest_kb(has_entries: bool) -> Kb:
+    rows: list[list[Btn]] = []
+    if has_entries:
+        rows.append([Btn(text="🎲 Разыграть победителя", callback_data="adm:cdraw")])
+    else:
+        rows.append([Btn(text="⏳ Ждём участников", callback_data="noop")])
+    rows.append(
+        [
+            Btn(text="✏️ Изменить приз", callback_data="adm:cprize"),
+            Btn(text="🔄 Обновить", callback_data="adm:contest"),
+        ]
+    )
+    rows.append([Btn(text="◀️ Назад", callback_data="adm")])
+    return _grid(rows)
+
+
+def admin_contest_confirm(round_no: int) -> Kb:
+    return _grid(
+        [
+            [Btn(text="🎲 Да, разыграть", callback_data=f"adm:cdraw_yes:{int(round_no)}")],
+            [Btn(text="▶️ Отмена", callback_data="adm:contest")],
+        ]
+    )
+
+
+def admin_contest_result_kb() -> Kb:
+    return _grid(
+        [
+            [
+                Btn(text="🎉 К конкурсу", callback_data="adm:contest"),
+                Btn(text="🛠 В панель", callback_data="adm"),
+            ]
         ]
     )

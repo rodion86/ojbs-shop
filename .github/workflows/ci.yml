@@ -29,7 +29,7 @@ jobs:
           BOT_TOKEN: "123456:TEST"
           ADMIN_IDS: "1"
         run: |
-          python -c "import bot.main, bot.handlers.user, bot.handlers.admin, bot.handlers.payments, bot.handlers.wallet, bot.handlers.wheel; print('imports ok')"
+          python -c "import bot.main, bot.handlers.user, bot.handlers.admin, bot.handlers.payments, bot.handlers.wallet, bot.handlers.wheel, bot.handlers.contest; print('imports ok')"
 
       - name: Validate JSON catalog
         run: python -c "import json;json.load(open('docs/products.json',encoding='utf-8'));print('json ok')"
@@ -47,3 +47,4 @@ jobs:
           python tests/migration.py
           python tests/wheel.py
           python tests/currency.py
+          python tests/contest.py

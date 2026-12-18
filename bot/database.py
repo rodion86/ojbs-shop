@@ -8,6 +8,7 @@ from pathlib import Path
 
 import aiosqlite
 
+from bot.contest import DEFAULT_PRIZE_TOKENS
 from bot.currency import TOKEN_RATE
 
 SCHEMA = """
@@ -146,17 +147,50 @@ CREATE TABLE IF NOT EXISTS token_orders (
 
 CREATE INDEX IF NOT EXISTS idx_token_orders_user ON token_orders(user_id, id DESC);
 
--- Журнал движения токенов: пополнения, выдача админом, покупки, возвраты.
+-- Журнал движения токенов: пополнения, выдача админом, покупки, возвраты, призы.
 CREATE TABLE IF NOT EXISTS token_ledger (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL,
     delta      INTEGER NOT NULL,
-    kind       TEXT NOT NULL,          -- topup | admin | purchase | refund
+    kind       TEXT NOT NULL,          -- topup | admin | purchase | refund | contest
     note       TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_token_ledger_user ON token_ledger(user_id, id DESC);
+
+-- Конкурс с случайным победителем: один бесплатный билет на человека за раунд.
+-- Настройки раунда и приза — key/value, чтобы переживать рестарты и синхронизацию.
+CREATE TABLE IF NOT EXISTS contest_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO contest_settings (key, value) VALUES ('contest_round', '1');
+INSERT OR IGNORE INTO contest_settings (key, value) VALUES ('contest_prize', '1000');
+
+CREATE TABLE IF NOT EXISTS contest_entries (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    round      INTEGER NOT NULL DEFAULT 1,
+    user_id    INTEGER NOT NULL,
+    entered_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (round, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_contest_entries_round ON contest_entries(round, id);
+
+CREATE TABLE IF NOT EXISTS contest_winners (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    round        INTEGER NOT NULL,
+    user_id      INTEGER NOT NULL,
+    username     TEXT,
+    first_name   TEXT,
+    prize_tokens INTEGER NOT NULL,
+    drawn_by     INTEGER,
+    drawn_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_contest_winners_round ON contest_winners(round DESC, id DESC);
 """
 
 SEED: tuple[tuple[str, str, str, int], ...] = (
@@ -1225,6 +1259,139 @@ class Repo:
             (limit,),
         )
         return [dict(r) for r in await cur.fetchall()]
+
+    # ---------------- конкурс ----------------
+    async def _contest_setting(self, key: str, default: str) -> str:
+        cur = await self.db.execute(
+            "SELECT value FROM contest_settings WHERE key = ?", (key,)
+        )
+        row = await cur.fetchone()
+        return str(row["value"]) if row and row["value"] is not None else default
+
+    async def contest_round(self) -> int:
+        raw = await self._contest_setting("contest_round", "1")
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 1
+        return max(1, value)
+
+    async def contest_prize(self) -> int:
+        raw = await self._contest_setting("contest_prize", str(DEFAULT_PRIZE_TOKENS))
+        try:
+            value = int(raw)
+        except ValueError:
+            value = DEFAULT_PRIZE_TOKENS
+        return value if value > 0 else DEFAULT_PRIZE_TOKENS
+
+    async def set_contest_prize(self, tokens: int) -> int:
+        value = max(1, int(tokens))
+        await self.db.execute(
+            "INSERT INTO contest_settings (key, value) VALUES ('contest_prize', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(value),),
+        )
+        await self.db.commit()
+        return value
+
+    async def contest_enter(self, user_id: int, round_no: int | None = None) -> bool:
+        """Билет в текущий раунд. False — уже участвует (UNIQUE round+user)."""
+        round_no = await self.contest_round() if round_no is None else int(round_no)
+        cur = await self.db.execute(
+            "INSERT OR IGNORE INTO contest_entries (round, user_id) VALUES (?, ?)",
+            (round_no, int(user_id)),
+        )
+        await self.db.commit()
+        return cur.rowcount > 0
+
+    async def contest_entered(
+        self, user_id: int, round_no: int | None = None
+    ) -> bool:
+        round_no = await self.contest_round() if round_no is None else int(round_no)
+        cur = await self.db.execute(
+            "SELECT 1 FROM contest_entries WHERE round = ? AND user_id = ? LIMIT 1",
+            (round_no, int(user_id)),
+        )
+        return await cur.fetchone() is not None
+
+    async def contest_entry_count(self, round_no: int | None = None) -> int:
+        round_no = await self.contest_round() if round_no is None else int(round_no)
+        cur = await self.db.execute(
+            "SELECT COUNT(*) FROM contest_entries WHERE round = ?", (round_no,)
+        )
+        row = await cur.fetchone()
+        return int(row[0]) if row else 0
+
+    async def contest_entries(
+        self, round_no: int | None = None, limit: int = 0
+    ) -> list[dict[str, object]]:
+        """Участники раунда по порядку билетов. limit<=0 — все (для розыгрыша)."""
+        round_no = await self.contest_round() if round_no is None else int(round_no)
+        sql = (
+            "SELECT e.id, e.round, e.user_id, e.entered_at, "
+            "u.username, u.first_name "
+            "FROM contest_entries e LEFT JOIN users u ON u.id = e.user_id "
+            "WHERE e.round = ? ORDER BY e.id"
+        )
+        args: list[object] = [round_no]
+        if limit and limit > 0:
+            sql += " LIMIT ?"
+            args.append(min(int(limit), 5000))
+        cur = await self.db.execute(sql, args)
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def recent_contest_winners(self, limit: int = 5) -> list[dict[str, object]]:
+        cur = await self.db.execute(
+            "SELECT * FROM contest_winners ORDER BY id DESC LIMIT ?",
+            (max(1, min(int(limit), 50)),),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def contest_draw_finish(
+        self,
+        round_no: int,
+        winner: dict[str, object],
+        prize_tokens: int,
+        drawn_by: int | None,
+    ) -> bool:
+        """Закрывает раунд: победитель, приз на баланс, новый раунд.
+
+        Всё одной транзакцией. Переход раунда условный (WHERE value = старый),
+        поэтому двойной тап или два админа не начислят приз дважды.
+        """
+        winner_id = int(winner["user_id"])
+        username = winner.get("username")
+        first_name = winner.get("first_name")
+        prize = max(1, int(prize_tokens))
+        cur = await self.db.execute(
+            "UPDATE contest_settings SET value = ? "
+            "WHERE key = 'contest_round' AND value = ?",
+            (str(int(round_no) + 1), str(int(round_no))),
+        )
+        if cur.rowcount <= 0:
+            await self.db.commit()
+            return False
+        await self.db.execute(
+            "INSERT INTO contest_winners "
+            "(round, user_id, username, first_name, prize_tokens, drawn_by) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (int(round_no), winner_id, username, first_name, prize, drawn_by),
+        )
+        await self.db.execute(
+            "INSERT INTO users (id, username, first_name, balance) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET "
+            "balance = users.balance + excluded.balance, "
+            "username = COALESCE(excluded.username, users.username), "
+            "first_name = COALESCE(excluded.first_name, users.first_name)",
+            (winner_id, username, first_name, prize),
+        )
+        await self.db.execute(
+            "INSERT INTO token_ledger (user_id, delta, kind, note) "
+            "VALUES (?, ?, 'contest', ?)",
+            (winner_id, prize, f"конкурс #{int(round_no)}"),
+        )
+        await self.db.commit()
+        return True
 
 
 def utc_now() -> str:

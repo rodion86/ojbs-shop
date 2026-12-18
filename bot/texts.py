@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bot import currency, wheel
+from bot import contest, currency, wheel
 from bot.config import Config
 from bot.database import Product
 
@@ -1117,3 +1117,211 @@ def new_ticket_notice(
         f"{LINE}\n"
         f"{text[:500]}"
     )
+
+
+# ---------------- конкурс ----------------
+def _contest_winners_block(winners: list[dict[str, object]] | None) -> list[str]:
+    if not winners:
+        return []
+    out = ["", "🏆 <b>Прошлые победители:</b>"]
+    for w in winners[:5]:
+        name = contest.display_name(
+            w.get("username"),  # type: ignore[arg-type]
+            w.get("first_name"),  # type: ignore[arg-type]
+            int(w.get("user_id") or 0),
+        )
+        prize = currency.format_tokens(int(w.get("prize_tokens") or 0))
+        when = str(w.get("drawn_at") or "")[:16]
+        tail = f" · <i>{when}</i>" if when else ""
+        out.append(
+            f"• 🥇 <b>{contest.escape(name)}</b> — {prize} · раунд #{w.get('round')}{tail}"
+        )
+    return out
+
+
+def contest_home(
+    prize_tokens: int,
+    count: int,
+    entered: bool,
+    round_no: int,
+    winners: list[dict[str, object]] | None = None,
+) -> str:
+    prize = currency.format_tokens(prize_tokens)
+    ticket = (
+        "🎫 Твой билет: <b>в игре ✅</b>"
+        if entered
+        else "🎫 Твой билет: <b>пока не взят</b>"
+    )
+    call_to_action = (
+        "🍀 Ты уже в розыгрыше — жди случайного победителя!"
+        if entered
+        else "🎟 Жми «Участвовать» — билет бесплатный и даёт шанс на приз!"
+    )
+    chunks = [
+        "🎉✨ <b>КОНКУРС</b> ✨🎉",
+        f"🎆 <b>Приз: {prize}</b> 🎆",
+        RULE,
+        f"🗓 Раунд: <b>#{round_no}</b>",
+        f"👥 Участников: <b>{count}</b>",
+        ticket,
+        RULE,
+        "🎲 Победитель выбирается <b>случайно</b> среди всех билетов.",
+        "Один билет на человека. Приз зачисляется на 🪙 баланс сразу.",
+        RULE,
+        call_to_action,
+    ]
+    chunks.extend(_contest_winners_block(winners))
+    return "\n".join(chunks)
+
+
+def contest_joining(step: int) -> str:
+    emoji, caption, _ = contest.JOIN_STEPS[step % len(contest.JOIN_STEPS)]
+    total = len(contest.JOIN_STEPS)
+    bar = contest.progress_bar(step + 1, total, 8)
+    suffix = "" if step >= total - 1 else "…"
+    return (
+        f"{emoji}✨ <b>{caption}{suffix}</b> ✨{emoji}\n"
+        f"{RULE}\n"
+        "🎟 🎊 🎉 🎊 🎟\n"
+        f"{bar}\n"
+        f"{RULE}\n"
+        "<i>Твой билет летит в барабан конкурса…</i>"
+    )
+
+
+def contest_joined(
+    name: str, prize_tokens: int, count: int, round_no: int
+) -> str:
+    prize = currency.format_tokens(prize_tokens)
+    safe = contest.escape(name)
+    bar = contest.progress_bar(min(count, 10), max(count, 10), 10)
+    return (
+        "🎉🎊 <b>ТЫ В РОЗЫГРЫШЕ!</b> 🎊🎉\n"
+        f"{RULE}\n"
+        f"🎟 Билет: <b>{safe}</b>\n"
+        f"💎 Приз: <b>{prize}</b>\n"
+        f"🗓 Раунд: <b>#{round_no}</b>\n"
+        f"👥 Участников: <b>{count}</b>\n"
+        f"{bar}\n"
+        f"{RULE}\n"
+        "🍀 Победитель выбирается случайно. Результат придёт в этот чат.\n\n"
+        "<i>Один билет на человека — после розыгрыша откроется новый раунд.</i>"
+    )
+
+
+def contest_admin(
+    prize_tokens: int,
+    round_no: int,
+    count: int,
+    entries: list[dict[str, object]] | None = None,
+    winners: list[dict[str, object]] | None = None,
+) -> str:
+    prize = currency.format_tokens(prize_tokens)
+    chunks = [
+        "🎉 <b>Конкурс · панель</b>",
+        RULE,
+        f"💎 Приз: <b>{prize}</b>",
+        f"🗓 Раунд: <b>#{round_no}</b>",
+        f"👥 Участников: <b>{count}</b>",
+        RULE,
+    ]
+    if entries:
+        chunks.append(f"<b>Билеты раунда #{round_no}:</b>")
+        for i, e in enumerate(entries[:15], 1):
+            name = contest.display_name(
+                e.get("username"),  # type: ignore[arg-type]
+                e.get("first_name"),  # type: ignore[arg-type]
+                int(e.get("user_id") or 0),
+            )
+            chunks.append(
+                f"{i}. <b>{contest.escape(name)}</b> · <code>{int(e.get('user_id') or 0)}</code>"
+            )
+        if count > 15:
+            chunks.append(f"<i>…и ещё {count - 15}.</i>")
+    else:
+        chunks.append("Участников пока нет — жди, пока люди нажмут «Участвовать».")
+    chunks.extend(_contest_winners_block(winners))
+    chunks.extend(
+        [
+            "",
+            "<i>Розыгрыш случайный. Победитель получает приз на баланс, "
+            "после чего стартует новый раунд.</i>",
+        ]
+    )
+    return "\n".join(chunks)
+
+
+def contest_draw_confirm(prize_tokens: int, count: int) -> str:
+    prize = currency.format_tokens(prize_tokens)
+    return (
+        "🎲 <b>Разыграть победителя?</b>\n"
+        f"{RULE}\n"
+        f"👥 Участников: <b>{count}</b>\n"
+        f"💎 Приз: <b>{prize}</b>\n\n"
+        "Случайный выбор среди всех билетов. Победитель сразу получит "
+        "приз на 🪙 баланс и уведомление, а конкурс начнёт новый раунд."
+    )
+
+
+def contest_drawing(step: int) -> str:
+    emoji, caption, _ = contest.DRAW_STEPS[step % len(contest.DRAW_STEPS)]
+    total = len(contest.DRAW_STEPS)
+    bar = contest.progress_bar(step + 1, total, 12)
+    return (
+        f"🎲 <b>Розыгрыш конкурса</b>\n"
+        f"{RULE}\n"
+        f"{emoji} <b>{caption}…</b> {emoji}\n"
+        f"{bar}\n"
+        f"{RULE}\n"
+        "<i>Случайный выбор среди всех участников…</i>"
+    )
+
+
+def contest_winner(
+    round_no: int,
+    prize_tokens: int,
+    winner_mention: str,
+    count: int,
+    new_balance: int,
+) -> str:
+    prize = currency.format_tokens(prize_tokens)
+    return (
+        f"🎆🏆 <b>ПОБЕДИТЕЛЬ РАУНДА #{round_no}</b> 🏆🎆\n"
+        f"{LINE}\n"
+        f"🥇 {winner_mention}\n"
+        f"💎 Приз: <b>{prize}</b>\n"
+        f"🎟 Билетов было: <b>{count}</b>\n"
+        f"🪙 Новый баланс: <b>{currency.format_tokens(new_balance)}</b>\n"
+        f"{LINE}\n"
+        "🎉 Поздравляем! Следующий раунд уже открыт."
+    )
+
+
+def contest_win_notice(prize_tokens: int, round_no: int, balance: int) -> str:
+    prize = currency.format_tokens(prize_tokens)
+    return (
+        "🎉🏆 <b>ТЫ ВЫИГРАЛ КОНКУРС!</b> 🏆🎉\n"
+        f"{LINE}\n"
+        f"💎 Приз: <b>{prize}</b>\n"
+        f"🗓 Раунд: <b>#{round_no}</b>\n"
+        f"🪙 Баланс: <b>{currency.format_tokens(balance)}</b>\n"
+        f"{LINE}\n"
+        "Приз уже зачислен на баланс. Поздравляем! 🎆"
+    )
+
+
+def contest_prize_ask(current: int) -> str:
+    return (
+        "✏️ <b>Приз конкурса</b>\n"
+        f"{RULE}\n"
+        f"Сейчас: <b>{currency.format_tokens(current)}</b>\n\n"
+        f"Пришли целое число токенов от <b>{contest.MIN_PRIZE_TOKENS}</b> "
+        f"до <b>{contest.MAX_PRIZE_TOKENS}</b>.\n"
+        "<i>Пример: 1000</i>"
+    )
+
+
+CONTEST_PRIZE_BAD = (
+    f"❌ Нужно целое число токенов от {contest.MIN_PRIZE_TOKENS} "
+    f"до {contest.MAX_PRIZE_TOKENS}. Попробуй ещё раз."
+)
